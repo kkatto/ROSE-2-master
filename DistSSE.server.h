@@ -19,12 +19,6 @@
 #define min(x, y) ( (x) < (y) ? (x) : (y) )
 #define max(x, y) ( (x) < (y) ? (y) : (x) )
 
-using grpc::Server;
-using grpc::ServerBuilder;
-using grpc::ServerContext;
-using grpc::ServerReader;
-using grpc::ServerWriter;
-using grpc::Status;
 using namespace std;
 
 namespace DistSSE {
