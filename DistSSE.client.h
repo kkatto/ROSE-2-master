@@ -254,6 +254,32 @@ namespace DistSSE {
             return insertMessage;
         } 
 
+        string InToString(I_n In) {
+            string res;
+            res = to_string(In.Node) + "*" + to_string(In.Num) + "*" + to_string(In.lNode) + "*" + to_string(In.lNum) + "*" + to_string(In.rNode) + "*" + to_string(In.rNum) + "*";
+            return res;
+        }
+
+        I_n StringToIn(string InString) {
+            I_n In;
+            vector<int> res;
+            int index1 = 0;
+            int index2 = 0;
+            for (; index2 < InString.length(); index2++) {
+                if (InString[index2] == '*') {
+                    res.push_back(atoi(InString.substr(index1, index2 - index1).c_str()));
+                    index1 = index2 + 1;
+                }
+            }
+            In.Node = res[0];
+            In.Num = res[1];
+            In.lNode = res[2];
+            In.lNum = res[3];
+            In.rNode = res[4];
+            In.rNum = res[5];
+            return In;
+        }
+
         std::string gen_zero_L(int length, string K_u, KUPRF kuprf){
             string L;
             unsigned char buf_L[256];
@@ -493,251 +519,7 @@ namespace DistSSE {
             return res;
         }
 
-        string InToString(I_n In){
-            string res;
-            res = to_string(In.Node) + "*" + to_string(In.Num) + "*" +to_string(In.lNode) + "*" + to_string(In.lNum) + "*" + to_string(In.rNode) + "*" + to_string(In.rNum) + "*";
-            return res;
-        }
-
-        I_n StringToIn(string InString){
-            I_n In;
-            vector<int> res;
-            int index1 = 0;
-            int index2 = 0;
-            for(;index2<InString.length();index2++){
-                if(InString[index2] == '*'){
-                    res.push_back(atoi(InString.substr(index1,index2-index1).c_str()));
-                    index1 = index2 + 1;
-                }
-            }
-            In.Node = res[0];
-            In.Num = res[1];
-            In.lNode = res[2];
-            In.lNum = res[3];
-            In.rNode = res[4];
-            In.rNum = res[5];
-            return In;
-        }
-
-        //update过程加密一个操作块
-        int encrypt(std::string &L_out, std::string &cip_R, std::string &cip_D, std::string &cip_C, OpType op,
-                    const std::string &keyword, const int ind){
-            unsigned char buf1[256], buf2[256], buf_D[256], buf_K1[256], buf_S1[256], buf_R[256];
-            OpType op1;
-            unsigned char op_ch;
-            string s_K1, s_S1, s_R1, value;
-            int id1;
-            KUPRF kuprf;
-
-            if (op == op_add)
-                op_ch = 0x0f;
-            else if (op == op_del)
-                op_ch = 0xf0;
-            else
-                op_ch = 0xff;
-
-            if (this->LastK.find(keyword) == this->LastK.end())
-            {
-                RAND_bytes(buf_S1, 16);
-                kuprf.key_gen(buf_K1);
-                s_S1.assign((char *) buf_S1, 16);
-                s_K1.assign((char *) buf_K1, 32);
-                this->LastK[keyword] = s_K1; 
-                this->LastS[keyword] = s_S1;
-            }
-            else
-            {
-                s_K1 = this->LastK[keyword];
-                s_S1 = this->LastS[keyword];
-                memcpy(buf_K1, (const unsigned char *) s_K1.c_str(), 32);
-                memcpy(buf_S1, (const unsigned char *) s_S1.c_str(), 16);
-            }
-
-            RAND_bytes(buf_R, 16);
-            cip_R.assign((const char *) buf_R, 16);
-
-            kuprf.Eval(buf2, buf_K1, keyword, ind, op);
-            Hash_G(buf1, buf2, buf_R);
-
-            L_out.assign((const char *) buf1, 32);
-            Enc_id(cip_C, ind);
-
-            PRF_F(buf1, buf_S1, keyword, ind, op);
-            Hash_H(buf_D, 1 + 32 * 2 + 33, buf1, buf_R);
-
-            buf_D[0] = buf_D[0] ^ op_ch;  //9
-
-            if (this->LastOp.find(keyword) != this->LastOp.end())
-            {
-                id1 = this->LastId[keyword];
-                op1 = this->LastOp[keyword];
-                s_R1 = this->LastR[keyword];
-
-                kuprf.Eval(buf1, buf_K1, keyword, id1, op1);
-                Hash_G(buf2, buf1, (const unsigned char *) s_R1.c_str());
-                Xor(32, buf_D + 1 + 33, buf2, buf_D + 1 + 33);
-
-                PRF_F(buf1, buf_S1, keyword, id1, op1);
-                Xor(32, buf_D + 1 + 33 + 32, buf1, buf_D + 1 + 33 + 32);
-
-                if (op == op_del)
-                {
-                    kuprf.Eval(buf1, buf_K1, keyword, ind, op_add);
-                    Xor(33, buf_D + 1, buf1, buf_D + 1);
-                }
-            }
-            LastOp[keyword] = op;
-            LastId[keyword] = ind;
-            LastR[keyword] = cip_R;
-            cip_D.assign((const char *) buf_D, 1 + 33 + 32 * 2);
-            return 0;
-        }
-
-        vector<string> load_data_from_file(const std::string &filename){
-            //这个函数可以通过读取数据集文件"sse_data_test",将数据存储到client内存中，rocksdb部分会在client析构的时候存进去
-            string L, R, D, C;
-            vector<string> serverEDB;
-            FILE *f_data = fopen(filename.c_str(), "r");
-            int counter = 0;
-            int keyword_number = 0;
-            //文件第一行，有多少个keyword
-            fscanf(f_data, "%d\n", &keyword_number);
-            for (int i = 0; i < keyword_number; i++){
-                char word[512];
-                fscanf(f_data, "%s\n", word);
-                int file_numbers = 0;
-                fscanf(f_data, "%d\n", &file_numbers);
-                for (int j = 0; j < file_numbers; j++){
-                    char name[6];
-                    fscanf(f_data, "%s\n", name);
-                    int int_name = stoi(name,0,16);
-                    encrypt(L,R,D,C,op_add,word,int_name);
-                    serverEDB.push_back(L);
-                    serverEDB.push_back(R);
-                    serverEDB.push_back(D);
-                    serverEDB.push_back(C);
-                }
-                
-            }
-            fclose(f_data);
-            return serverEDB;
-        }
-
-        std::string get_search_time(std::string w) {
-            //std::string search_time = Util::hex2str("0000000000000000000000000000000000000000000000000000000000000000");
-            int ind_len = AES::BLOCKSIZE / 2; // AES::BLOCKSIZE = 16
-            byte tmp[ind_len] = {0};
-            std::string search_time = /*Util.str2hex*/(std::string((const char *) tmp, ind_len));
-            std::map<std::string, std::string>::iterator it;
-            it = sc_mapper.find(w);
-            if (it != sc_mapper.end()) {
-                search_time = it->second;
-            } else {
-                set_search_time(w, search_time); // cache search_time into sc_mapper
-            }
-            return search_time;
-        }
-
-        int set_search_time(std::string w, std::string search_time) {
-            //设置单词w更新次数为update_time
-            {
-                std::lock_guard <std::mutex> lock(sc_mtx);
-                sc_mapper[w] = search_time;
-            }
-            // no need to store, because ti will be done in ~Client
-            // store(w + "_search", std::to_string(search_time));
-            return 0;
-        }
-
-        size_t get_update_time(std::string w) {
-            size_t update_time = 0;
-            std::map<std::string, size_t>::iterator it;
-            it = uc_mapper.find(w);
-            if (it != uc_mapper.end()) {
-                update_time = it->second; // TODO need to lock when read, but for our scheme, no need
-            } else {
-                set_update_time(w, update_time);
-            }
-            return update_time;
-        }
-
-        int set_update_time(std::string w, int update_time) {
-            {
-                //std::lock_guard <std::mutex> lock(uc_mtx);
-                std::mutex m;
-                std::lock_guard <std::mutex> lockGuard(m);
-                uc_mapper[w] = update_time;
-            }
-            return 0;
-        }
-
-        void increase_update_time(std::string w) {
-            {
-                //std::lock_guard<std::mutex> lock(uc_mtx);
-                set_update_time(w, get_update_time(w) + 1);
-            }
-        }
-
-        std::string gen_enc_token(const std::string token) {
-            // 使用padding方式将所有字符串补齐到16的整数倍长度
-            std::string token_padding;
-            std::string enc_token;
-            try {
-                CFB_Mode<AES>::Encryption e;
-                e.SetKeyWithIV(k_s, AES128_KEY_LEN, iv_s, (size_t) AES::BLOCKSIZE);
-                token_padding = Util::padding(token);
-                byte cipher_text[token_padding.length()];
-                e.ProcessData(cipher_text, (byte *) token_padding.c_str(), token_padding.length());
-                enc_token = std::string((const char *) cipher_text, token_padding.length());
-            }
-            catch (const CryptoPP::Exception &e) {
-                std::cerr << "in gen_enc_token() " << e.what() << std::endl;
-                exit(1);
-            }
-            return enc_token;
-        }
-
-        void gen_update_token(std::string op, std::string w, std::string ind, std::string &l, std::string &e) {
-            try {
-                std::string enc_token;
-                std::string kw, tw;
-                // get update time of `w` for `node`
-                size_t uc;
-                std::string sc;
-                uc = get_update_time(w);
-                sc = get_search_time(w);
-                // tw = gen_enc_token(k_s, AES128_KEY_LEN, iv_s, w + "|" + std::to_string(-1) );
-                tw = gen_enc_token(w);
-
-                // generating update pair, which is (l, e)
-                //l = Util::H1(tw + std::to_string(uc + 1));
-                //e = Util::Xor(op + ind, Util::H2(tw + std::to_string(uc + 1)));
-                l = Util::H1(tw + std::to_string(uc + 1));
-                //l = Util::H1(tw + std::to_string(uc + 1));
-                e = Util::Xor(op + ind, Util::H2(tw + std::to_string(uc + 1)));
-                increase_update_time(w);
-                set_search_time(w, Util::Xor(sc, ind));
-            }
-            catch (const CryptoPP::Exception &e) {
-                std::cerr << "in gen_update_token() " << e.what() << std::endl;
-                exit(1);
-            }
-        }
-
-        UpdateRequestMessage gen_update_request_rose(string L,string R,string D,string C) {
-            try {
-                UpdateRequestMessage msg;
-                msg.set_l(L);
-                msg.set_r(R);
-                msg.set_d(D);
-                msg.set_c(C);
-                return msg;
-            }
-            catch (const CryptoPP::Exception &e) {
-                std::cerr << "in gen_update_request_rose() " << e.what() << std::endl;
-                exit(1);
-            }
-        }
+        
 
         UpdateRequestMessage_Rose_2 gen_update_request_Rose_2(string L,string C,string D) {
             try {
@@ -749,20 +531,6 @@ namespace DistSSE {
             }
             catch (const CryptoPP::Exception &e) {
                 std::cerr << "in gen_update_request_Rose_2() " << e.what() << std::endl;
-                exit(1);
-            }
-        }
-
-        void gen_search_token(std::string w, std::string &tw, size_t &uc) {
-            try {
-                std::string sc;
-                uc = get_update_time(w);
-                //sc = get_search_time(w);
-                tw = gen_enc_token(w);
-                //if (uc != 0) kw = gen_enc_token(tw + std::to_string(uc));
-                //else kw = gen_enc_token(tw + "cache");
-            } catch (const CryptoPP::Exception &e) {
-                std::cerr << "in gen_search_token() " << e.what() << std::endl;
                 exit(1);
             }
         }
@@ -786,110 +554,6 @@ namespace DistSSE {
             st.cnt_d = ST[keyword].cnt_d;
             st.cnt_i = ST[keyword].cnt_i;
             return st;
-        }
-
-        int trapdoor(const string &keyword, string &tpd_L, string &tpd_T, string &cip_L, string &cip_R, string &cip_D, string &cip_C){
-            string s_R1, s_K1, s_S1,  s_K, s_S;
-            int s_id1, ind_0;
-            OpType op1;
-            unsigned char buf1[256], buf2[256], buf_D[256], buf_R[256], buf_K1[256], buf_S1[256];
-            unsigned char buf_K[256], buf_S[256];
-            KUPRF kuprf;
-
-            ind_0 = -1;
-
-            s_id1 = this->LastId[keyword];
-            op1 = this->LastOp[keyword];
-            s_R1 = this->LastR[keyword];
-
-            s_K1 = this->LastK[keyword];
-            s_S1 = this->LastS[keyword];
-
-            memcpy(buf_K1, (const unsigned char *) s_K1.c_str(), 32);
-            memcpy(buf_S1, (const unsigned char *) s_S1.c_str(), 16);
-
-            kuprf.Eval(buf1, buf_K1, keyword, s_id1, op1); //buf1 : P
-            Hash_G(buf2, buf1, (const unsigned char *) s_R1.c_str()); //L'
-
-            memcpy(buf_D + 1 + 33, buf2, 32);// 先插入L'
-            tpd_L.assign((const char *) buf2, 32);// L'
-
-            PRF_F(buf1, buf_S1, keyword, s_id1, op1);// T'
-            memcpy(buf_D + 1 + 33 + 32, buf1, 32); //插入T'
-            tpd_T.assign((const char *) buf1, 32);//T'
-
-            kuprf.key_gen(buf_K);//K
-            RAND_bytes(buf_S, 16);//S
-            s_K.assign((const char *) buf_K, 32);
-            s_S.assign((const char *) buf_S, 16);
-
-            RAND_bytes(buf_R, 16);//R
-            cip_R.assign((const char *) buf_R, 16);
-
-            kuprf.update_token(buf_D + 1, buf_K, buf_K1);//delta t
-
-            memset(buf1, 0, 64);
-            kuprf.Eval(buf2, buf_K, keyword, ind_0, op_srh);//buf2 : P
-            Hash_G(buf1, buf2, buf_R);// L
-            cip_L.assign((const char *) buf1, 32);
-
-            PRF_F(buf1, buf_S, keyword, ind_0, op_srh); //T
-            Hash_H(buf2, 1 + 32 * 2 + 33, buf1, buf_R); //D
-            buf_D[0] = 0xff; 
-            Xor(1 + 32 * 2 + 33, buf_D, buf2, buf_D);
-
-            Enc_id(cip_C, ind_0);
-
-            LastOp[keyword] = op_srh;
-            LastId[keyword] = ind_0;
-            LastR[keyword] = cip_R;
-
-            LastK[keyword] = s_K;
-            LastS[keyword] = s_S;
-
-            cip_D.assign((const char *) buf_D, 1 + 32 * 2 + 33);
-
-            return 0;
-        }
-
-        std::string search_rose(const std::string w) {
-            logger::log(logger::INFO) << "client search_rose(const std::string w):  " << std::endl;
-            string tpd_L, tpd_T, L, R, D, C;
-            //search stage 1: generate trapdoor
-            trapdoor(w, tpd_L, tpd_T, L, R, D, C);
-
-            //search stage 2: find cipehrtexts
-            search(tpd_L, tpd_T, L, R, D, C);
-            return "OK";
-        }
-        
-
-        std::string search(string tpd_L, string tpd_T, string L, string R, string D, string C) {
-            // request包含 enc_token 和 st
-            SearchRequestMessage request;
-            //request.set_kw(kw);
-            request.set_tpd_l(tpd_L);
-            request.set_tpd_t(tpd_T);
-            request.set_l(L);
-            request.set_r(R);
-            request.set_d(D);
-            request.set_c(C);
-            // Context for the client. It could be used to convey extra information to the server and/or tweak certain RPC behaviors.
-            ClientContext context;
-            // 执行RPC操作，返回类型为 std::unique_ptr<ClientReaderInterface<SearchReply>>
-            std::unique_ptr <ClientReaderInterface<SearchReply>> reader = stub_->search_rose(&context, request);
-            // 读取返回列表
-            int counter = 0;
-            SearchReply reply;
-            std::unordered_set <std::string> result;
-            while (reader->Read(&reply)) {
-                //logger::log(logger::INFO) << reply.ind() << std::endl;
-                counter++;
-                result.insert(reply.ind());
-            }
-            logger::log(logger::INFO) << " search result counter: " << counter << std::endl;
-            logger::log(logger::INFO) << " search set result: " << result.size() << std::endl;
-            return "OK";
         }
 
         std::string search_Rose_2(const std::string w){
@@ -928,20 +592,6 @@ namespace DistSSE {
                                  << ((t2.tv_sec - t1.tv_sec) * 1000000.0 + t2.tv_usec - t1.tv_usec) / 1000.0 << " ms"
                                  << std::endl;
             return "OK";
-        }
-
-        void verify(const std::string w, std::unordered_set <std::string> result) {
-            int ind_len = AES::BLOCKSIZE / 2; // AES::BLOCKSIZE = 16
-            byte tmp[ind_len] = {0};
-            std::string Hw = /*Util.str2hex*/(std::string((const char *) tmp, ind_len));
-            //std::string((const char *) tmp, ind_len);
-            //std::cout << tmp << std::endl;
-            for (std::unordered_set<std::string>::iterator i = result.begin(); i != result.end(); i++) {
-                Hw = Util::Xor(Hw, *i);
-            }
-            logger::log(logger::INFO) << " H " << Hw << std::endl;
-            std::string proof = get_search_time(w);
-            logger::log(logger::INFO) << " proof " << proof << std::endl;
         }
 
     };
